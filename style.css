@@ -516,6 +516,20 @@ button {
   background: var(--offwhite);
 }
 
+.drow.drow-over-limit {
+  border-color: var(--red);
+  background: var(--red-soft);
+}
+
+.qval.over-limit {
+  color: var(--red);
+}
+
+.oi-warn {
+  color: var(--red);
+  font-size: 0.76rem;
+}
+
 .dthumb-btn {
   width: 54px;
   height: 54px;

@@ -383,8 +383,10 @@ function renderOrderRows() {
 
     function syncRowLimitState() {
       const maxQty = getDishMaxQty(row.num);
-      if (row.qty > maxQty) row.qty = maxQty;
+      const overLimit = row.qty > maxQty;
       qval.textContent = String(row.qty);
+      qval.classList.toggle('over-limit', overLimit);
+      el.classList.toggle('drow-over-limit', overLimit);
       plusBtn.disabled = row.qty >= maxQty;
     }
 
@@ -844,10 +846,13 @@ function renderSummary(orders) {
     items.forEach(function (item) {
       const k = normalizeDishNum(item.num);
       const name = getDishName(k);
-      html += '<div class="oi">';
+      const qty = parseInt(item.qty, 10) || 1;
+      const maxQty = getDishMaxQty(k);
+      const over = qty > maxQty;
+      html += '<div class="oi' + (over ? ' oi-over' : '') + '">';
       html += '<span class="oinum">#' + escapeHtml(k) + '</span>';
-      html += '<span class="oiname">' + escapeHtml(name || 'Piatto #' + k) + '</span>';
-      html += '<span class="oiqty">× ' + (parseInt(item.qty, 10) || 1) + '</span>';
+      html += '<span class="oiname">' + escapeHtml(name || 'Piatto #' + k) + (over ? ' <strong class="oi-warn">(max ' + maxQty + ')</strong>' : '') + '</span>';
+      html += '<span class="oiqty">× ' + qty + '</span>';
       html += '</div>';
     });
     html += '</div></div>';
