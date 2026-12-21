@@ -41,6 +41,12 @@
 html {
   font-size: 16px;
   scroll-behavior: smooth;
+  width: 100%;
+  max-width: 100%;
+  overflow-x: hidden;
+  overflow-x: clip;
+  overscroll-behavior-x: none;
+  touch-action: pan-y;
 }
 
 body {
@@ -48,9 +54,14 @@ body {
   color: var(--ink);
   font-family: var(--font-sans);
   line-height: 1.4;
+  width: 100%;
+  max-width: 100%;
   min-height: 100vh;
   min-height: 100dvh;
   overflow-x: hidden;
+  overflow-x: clip;
+  overscroll-behavior-x: none;
+  touch-action: pan-y;
 }
 
 button,
@@ -250,6 +261,9 @@ button {
 /* Layout contenitore */
 .main {
   min-height: calc(100vh - 104px);
+  width: 100%;
+  max-width: 100%;
+  overflow-x: clip;
 }
 
 .panel {
@@ -261,6 +275,7 @@ button {
 }
 
 .container {
+  width: 100%;
   max-width: 820px;
   margin: 0 auto;
   padding: 14px 12px 24px;
@@ -277,6 +292,8 @@ button {
   border-radius: var(--radius);
   padding: 14px;
   margin-bottom: 14px;
+  max-width: 100%;
+  overflow-x: clip;
   box-shadow: 0 2px 8px rgba(26, 18, 8, 0.04);
 }
 
@@ -763,7 +780,10 @@ button {
 .cat-bar {
   display: flex;
   gap: 6px;
+  max-width: 100%;
   overflow-x: auto;
+  overscroll-behavior-x: contain;
+  touch-action: pan-x pan-y;
   padding-bottom: 8px;
   margin-bottom: 8px;
   -webkit-overflow-scrolling: touch;

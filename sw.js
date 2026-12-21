@@ -1,13 +1,13 @@
 /* Service Worker - Ryu Gin Ordini PWA */
 'use strict';
 
-const SHELL_CACHE = 'ryugin-shell-v4';
+const SHELL_CACHE = 'ryugin-shell-v5';
 const IMG_CACHE = 'ryugin-img-v1';
 
 const SHELL_ASSETS = [
   './',
   './index.html',
-  './style.css?v=4',
+  './style.css?v=5',
   './menu.js?v=4',
   './app.js?v=4',
   './manifest.webmanifest',
