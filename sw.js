@@ -1,15 +1,15 @@
 /* Service Worker - Ryu Gin Ordini PWA */
 'use strict';
 
-const SHELL_CACHE = 'ryugin-shell-v3';
+const SHELL_CACHE = 'ryugin-shell-v4';
 const IMG_CACHE = 'ryugin-img-v1';
 
 const SHELL_ASSETS = [
   './',
   './index.html',
-  './style.css',
-  './menu.js',
-  './app.js',
+  './style.css?v=4',
+  './menu.js?v=4',
+  './app.js?v=4',
   './manifest.webmanifest',
   './icons/favicon.svg',
   './icons/apple-touch-icon.png',
@@ -104,11 +104,11 @@ self.addEventListener('fetch', function (event) {
     return;
   }
 
-  /* Asset statici della shell: cache-first con aggiornamento in background */
-  event.respondWith(
-    caches.match(req).then(function (cached) {
-      const fetchPromise = fetch(req)
-        .then(function (res) {
+  /* Icone statiche: cache-first */
+  if (url.pathname.includes('/icons/')) {
+    event.respondWith(
+      caches.match(req).then(function (cached) {
+        return cached || fetch(req).then(function (res) {
           if (res && res.ok) {
             const copy = res.clone();
             caches.open(SHELL_CACHE).then(function (cache) {
@@ -116,11 +116,26 @@ self.addEventListener('fetch', function (event) {
             });
           }
           return res;
-        })
-        .catch(function () {
-          return cached;
         });
-      return cached || fetchPromise;
-    })
+      })
+    );
+    return;
+  }
+
+  /* Codice app (CSS, JS, manifest): network-first con fallback offline in cache */
+  event.respondWith(
+    fetch(req)
+      .then(function (res) {
+        if (res && res.ok) {
+          const copy = res.clone();
+          caches.open(SHELL_CACHE).then(function (cache) {
+            cache.put(req, copy);
+          });
+        }
+        return res;
+      })
+      .catch(function () {
+        return caches.match(req);
+      })
   );
 });
