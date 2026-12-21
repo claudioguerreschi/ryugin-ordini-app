@@ -1,7 +1,7 @@
 /* Service Worker - Ryu Gin Ordini PWA */
 'use strict';
 
-const SHELL_CACHE = 'ryugin-shell-v2';
+const SHELL_CACHE = 'ryugin-shell-v3';
 const IMG_CACHE = 'ryugin-img-v1';
 
 const SHELL_ASSETS = [

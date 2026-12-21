@@ -170,6 +170,34 @@ const MENU = {
 /* Piatti senza foto nel menu originale (mostrano segnaposto elegante) */
 const MENU_NO_IMAGE = new Set(['51', '52', '53']);
 
+/* Limiti massimi per persona dal menu pranzo (pallino rosso = max 1 a persona) */
+const MENU_MAX_QTY = {
+  '10': 1,
+  '34': 1,
+  '37': 1,
+  '43': 1,
+  '57': 1,
+  '60': 1,
+  '61': 1,
+  '78': 1,
+  '82': 1,
+  '83': 1,
+  '102': 1,
+  '104': 1,
+  '110': 1,
+  '116': 1,
+  '119': 1,
+  '125': 1,
+  '131': 1,
+  '162': 1,
+  '163': 1
+};
+
+function getDishMaxQty(raw) {
+  const k = normalizeDishNum(raw);
+  return (k && MENU_MAX_QTY[k]) ? MENU_MAX_QTY[k] : 99;
+}
+
 const MENU_CATEGORIES = [
   { id: 'tutti', label: 'Tutti', min: 1, max: 204 },
   { id: 'antipasti', label: 'Antipasti', min: 1, max: 23 },
@@ -230,7 +258,8 @@ const MENU_LIST = Object.keys(MENU)
       name: MENU[k],
       search: normalizeSearchText(k + ' ' + k.padStart(3, '0') + ' ' + MENU[k]),
       category: getDishCategory(numInt),
-      img: getDishImagePath(k)
+      img: getDishImagePath(k),
+      maxQty: getDishMaxQty(k)
     };
   })
   .sort(function (a, b) {

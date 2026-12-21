@@ -363,17 +363,6 @@ function renderOrderRows() {
     nameSpan.className = 'dname';
     updateRowNameEl(nameSpan, row.num);
 
-    numInput.addEventListener('input', function () {
-      row.num = normalizeDishNum(numInput.value);
-      updateRowNameEl(nameSpan, row.num);
-      populateDishMedia(thumbBtn, row.num, getDishName(row.num));
-      updateOrderCounters();
-      syncCatalogBadges();
-    });
-
-    info.appendChild(numInput);
-    info.appendChild(nameSpan);
-
     const qctrl = document.createElement('div');
     qctrl.className = 'qctrl';
 
@@ -385,7 +374,6 @@ function renderOrderRows() {
 
     const qval = document.createElement('span');
     qval.className = 'qval';
-    qval.textContent = String(row.qty);
 
     const plusBtn = document.createElement('button');
     plusBtn.type = 'button';
@@ -393,10 +381,31 @@ function renderOrderRows() {
     plusBtn.textContent = '+';
     plusBtn.setAttribute('aria-label', 'Aumenta quantità');
 
+    function syncRowLimitState() {
+      const maxQty = getDishMaxQty(row.num);
+      if (row.qty > maxQty) row.qty = maxQty;
+      qval.textContent = String(row.qty);
+      plusBtn.disabled = row.qty >= maxQty;
+    }
+
+    syncRowLimitState();
+
+    numInput.addEventListener('input', function () {
+      row.num = normalizeDishNum(numInput.value);
+      updateRowNameEl(nameSpan, row.num);
+      populateDishMedia(thumbBtn, row.num, getDishName(row.num));
+      syncRowLimitState();
+      updateOrderCounters();
+      syncCatalogBadges();
+    });
+
+    info.appendChild(numInput);
+    info.appendChild(nameSpan);
+
     minusBtn.addEventListener('click', function () {
       if (row.qty > 1) {
         row.qty--;
-        qval.textContent = String(row.qty);
+        syncRowLimitState();
         updateOrderCounters();
         syncCatalogBadges();
       } else {
@@ -405,11 +414,14 @@ function renderOrderRows() {
     });
 
     plusBtn.addEventListener('click', function () {
-      if (row.qty < 99) {
+      const maxQty = getDishMaxQty(row.num);
+      if (row.qty < maxQty) {
         row.qty++;
-        qval.textContent = String(row.qty);
+        syncRowLimitState();
         updateOrderCounters();
         syncCatalogBadges();
+      } else {
+        toast('Massimo ' + maxQty + ' a persona per questo piatto', true);
       }
     });
 
@@ -452,7 +464,8 @@ function updateRowNameEl(el, rawNum) {
     return;
   }
   const name = getDishName(k);
-  el.textContent = name || 'non trovato';
+  const maxQty = getDishMaxQty(k);
+  el.textContent = name ? (maxQty < 99 ? name + ' (max ' + maxQty + ')' : name) : 'non trovato';
   el.classList.toggle('notfound', !name);
 }
 
@@ -476,12 +489,21 @@ function addDishToOrder(rawNum) {
   const k = normalizeDishNum(rawNum);
   if (!k) return;
 
+  const maxQty = getDishMaxQty(k);
+  const qtyMap = getOrderQtyMap();
+  const currentQty = qtyMap[k] || 0;
+
+  if (currentQty >= maxQty) {
+    toast('#' + k + ' — massimo ' + maxQty + ' a persona', true);
+    return;
+  }
+
   const existing = currentRows.find(function (r) {
     return normalizeDishNum(r.num) === k;
   });
 
   if (existing) {
-    if (existing.qty < 99) existing.qty++;
+    existing.qty = Math.min(maxQty, existing.qty + 1);
   } else {
     const emptyRow = currentRows.find(function (r) {
       return !normalizeDishNum(r.num);
@@ -625,6 +647,13 @@ function renderCatalog() {
     nameEl.textContent = dish.name;
     body.appendChild(nameEl);
 
+    if (dish.maxQty < 99) {
+      const limitTag = document.createElement('span');
+      limitTag.className = 'dish-limit-tag';
+      limitTag.textContent = 'Max ' + dish.maxQty + ' a persona';
+      body.appendChild(limitTag);
+    }
+
     card.appendChild(media);
     card.appendChild(body);
     card.appendChild(qtyBadge);
@@ -663,10 +692,20 @@ function openPhotoModal(num) {
   const modal = document.getElementById('photoModal');
   const title = document.getElementById('modalTitle');
   const body = document.getElementById('modalBody');
+  const addBtn = document.getElementById('modalAddBtn');
   const name = getDishName(k);
+  const maxQty = getDishMaxQty(k);
+  const curQty = getOrderQtyMap()[k] || 0;
 
   title.textContent = '#' + k + (name ? ' — ' + name : '');
   populateDishMedia(body, k, name);
+  if (addBtn) {
+    const atLimit = curQty >= maxQty;
+    addBtn.disabled = atLimit;
+    addBtn.textContent = atLimit
+      ? 'Limite raggiunto (max ' + maxQty + ' a persona)'
+      : '+ Aggiungi all\'ordine';
+  }
   modal.hidden = false;
 }
 
@@ -680,20 +719,27 @@ function closePhotoModal() {
 function saveOrder() {
   if (!currentPerson) return;
 
-  /* Normalizza e aggrega eventuali numeri ripetuti */
+  /* Normalizza, aggrega eventuali numeri ripetuti e applica il limite massimo per persona */
   const mergedMap = {};
   const orderOfKeys = [];
+  let clampedAny = false;
   currentRows.forEach(function (r) {
     const k = normalizeDishNum(r.num);
     if (!k) return;
+    const maxQty = getDishMaxQty(k);
     const q = Math.max(1, parseInt(r.qty, 10) || 1);
     if (!mergedMap[k]) {
-      mergedMap[k] = q;
+      if (q > maxQty) clampedAny = true;
+      mergedMap[k] = Math.min(maxQty, q);
       orderOfKeys.push(k);
     } else {
-      mergedMap[k] += q;
+      if (mergedMap[k] + q > maxQty) clampedAny = true;
+      mergedMap[k] = Math.min(maxQty, mergedMap[k] + q);
     }
   });
+  if (clampedAny) {
+    toast('Alcune quantità sono state ridotte al limite massimo del menu', true);
+  }
 
   const items = orderOfKeys.map(function (k) {
     return { num: k, qty: mergedMap[k] };
