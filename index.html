@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <title>Ryu Gin Ordini</title>
+  <meta name="description" content="Raccolta ordini pranzo all-you-can-eat Ryu Gin con anteprima fotografica dei piatti.">
+  <meta name="theme-color" content="#0f0f0f">
+  <meta name="mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="apple-mobile-web-app-title" content="Ryu Gin">
+  <link rel="manifest" href="./manifest.webmanifest">
+  <link rel="icon" type="image/svg+xml" href="./icons/favicon.svg">
+  <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
+  <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
+  <link rel="stylesheet" href="./style.css">
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand">
+        <span class="brand-mark" aria-hidden="true">RG</span>
+        <div class="brand-text">
+          <h1 class="header-title">Ryu Gin</h1>
+          <p class="header-sub">Ordini pranzo</p>
+        </div>
+      </div>
+      <div class="header-right">
+        <button type="button" id="installBtn" class="install-btn" hidden>Installa</button>
+        <div class="status-pill" role="status" aria-live="polite">
+          <span class="sdot" id="sdot" aria-hidden="true"></span>
+          <span id="stxt">Connessione...</span>
+        </div>
+      </div>
+    </div>
+    <nav class="tabs" role="tablist" aria-label="Sezioni principali">
+      <button type="button" role="tab" class="tab-btn active" id="tabBtn-order" data-tab="order" aria-selected="true" aria-controls="tab-order">Ordina</button>
+      <button type="button" role="tab" class="tab-btn" id="tabBtn-summary" data-tab="summary" aria-selected="false" aria-controls="tab-summary">
+        Riepilogo <span class="tab-badge" id="summaryBadge" hidden>0</span>
+      </button>
+    </nav>
+  </header>
+
+  <main class="main">
+    <!-- TAB ORDINA -->
+    <section id="tab-order" class="panel active" aria-labelledby="tabBtn-order">
+      <div class="container order-container">
+        <!-- Selezione persona -->
+        <div class="card person-card">
+          <div class="card-head">
+            <h2 class="section-label">Chi sei?</h2>
+            <span class="hint-text" id="personCountHint"></span>
+          </div>
+          <div class="ptags" id="ptags" role="group" aria-label="Persone"></div>
+          <div class="add-row">
+            <label for="newName" class="sr-only">Il tuo nome</label>
+            <input type="text" id="newName" placeholder="Scrivi il tuo nome..." maxlength="30" autocomplete="name" enterkeyhint="done">
+            <button type="button" id="addPersonBtn" class="btn-primary-sm">+ Aggiungi</button>
+          </div>
+        </div>
+
+        <!-- Messaggio iniziale se nessuna persona selezionata -->
+        <div class="empty-prompt" id="nomsg">
+          <p>Seleziona il tuo nome o aggiungine uno nuovo per iniziare a scegliere i piatti.</p>
+        </div>
+
+        <!-- Area ordine attiva -->
+        <div id="oArea" hidden>
+          <!-- Banner persona + I tuoi piatti -->
+          <div class="card order-card" id="orderCard">
+            <div class="order-card-head">
+              <div>
+                <h2 class="order-person-title">Ordine di <strong id="bname"></strong></h2>
+                <p class="order-person-sub" id="orderSub">Tocca i piatti qui sotto oppure inserisci il numero</p>
+              </div>
+              <span class="order-count-pill" id="orderCountPill">0 portate</span>
+            </div>
+            <div id="drows" class="drows"></div>
+            <button type="button" id="addRowBtn" class="add-row-btn">+ Aggiungi riga per numero</button>
+          </div>
+
+          <!-- Catalogo con anteprima fotografica -->
+          <div class="card catalog-card" id="catalogCard">
+            <div class="catalog-top">
+              <h2 class="section-label">Scegli i piatti <span class="catalog-tip">(tocco = aggiungi)</span></h2>
+              <div class="view-toggle" role="group" aria-label="Modalità di visualizzazione">
+                <button type="button" class="view-btn active" id="viewGridBtn" data-view="grid" aria-pressed="true" title="Vista griglia">Griglia</button>
+                <button type="button" class="view-btn" id="viewListBtn" data-view="list" aria-pressed="false" title="Vista lista">Lista</button>
+              </div>
+            </div>
+
+            <div class="search-wrap">
+              <label for="dishSearch" class="sr-only">Cerca piatto per numero o nome</label>
+              <input type="search" id="dishSearch" class="search-input" placeholder="Cerca numero (es. 6) o nome..." autocomplete="off" enterkeyhint="search">
+              <button type="button" id="clearSearchBtn" class="clear-search-btn" aria-label="Pulisci ricerca" hidden>×</button>
+            </div>
+
+            <div class="cat-bar" id="catBar" role="tablist" aria-label="Categorie piatti"></div>
+
+            <div id="quickNumWrap" class="quick-num-wrap" hidden></div>
+            <div id="catalogGrid" class="catalog-grid"></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Barra fissa in basso per uso a una mano -->
+      <div class="bottom-bar" id="bottomBar" hidden>
+        <div class="bottom-bar-inner">
+          <button type="button" class="bottom-summary-btn" id="scrollToOrderBtn">
+            <span class="bottom-count" id="bottomCount">0 portate</span>
+            <span class="bottom-label">Vedi elenco</span>
+          </button>
+          <button type="button" class="save-btn" id="saveBtn">Salva il mio ordine</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB RIEPILOGO -->
+    <section id="tab-summary" class="panel" aria-labelledby="tabBtn-summary">
+      <div class="container summary-container">
+        <div class="print-hdr">
+          <h1>Ryu Gin — Riepilogo Ordinazioni</h1>
+          <p id="printMeta">All You Can Eat — Pranzo</p>
+        </div>
+
+        <div class="summary-topbar">
+          <h2 class="summary-title">Riepilogo ordini</h2>
+          <div class="summary-actions">
+            <button type="button" id="refreshBtn" class="btn-outline">Aggiorna</button>
+            <button type="button" id="resetBtn" class="btn-danger-outline">Azzera</button>
+            <button type="button" id="printBtn" class="btn-primary">Stampa / PDF</button>
+          </div>
+        </div>
+
+        <div id="sumContent"></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Modale anteprima foto ingrandita -->
+  <div class="modal-backdrop" id="photoModal" hidden role="dialog" aria-modal="true" aria-labelledby="modalTitle">
+    <div class="modal-box">
+      <div class="modal-head">
+        <h3 id="modalTitle" class="modal-title"></h3>
+        <button type="button" id="modalCloseBtn" class="modal-close" aria-label="Chiudi">×</button>
+      </div>
+      <div class="modal-body" id="modalBody"></div>
+      <div class="modal-foot">
+        <button type="button" id="modalAddBtn" class="btn-primary modal-add-btn">+ Aggiungi all'ordine</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast notifiche -->
+  <div class="toast" id="toast" role="status" aria-live="polite"></div>
+
+  <script src="./menu.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>

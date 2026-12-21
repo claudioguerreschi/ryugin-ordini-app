@@ -1,0 +1,8 @@
+# File di riferimento e sorgenti menu non necessari su GitHub Pages
+reference/
+menu-pagine/
+AGENTS.md
+img/194b_pagina29.jpg
+img/_indice.json
+.DS_Store
+Thumbs.db

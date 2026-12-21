@@ -1,0 +1,1112 @@
+/* Ryu Gin Ordini PWA - Logica applicazione */
+'use strict';
+
+const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbxIwmYoXGMDMsByHfID7B5O0ZzrTZrtj2zH-iMNF4zO-vdlbwGdjOnwgDsevans2kMC/exec';
+const STORAGE_PERSONS = 'ryugin_p';
+const STORAGE_ORDERS = 'ryugin_orders_cache';
+const STORAGE_VIEW = 'ryugin_view';
+
+let persons = safeJsonParse(localStorage.getItem(STORAGE_PERSONS), []);
+let cachedOrders = safeJsonParse(localStorage.getItem(STORAGE_ORDERS), {});
+let currentPerson = null;
+let currentRows = [];
+let rid = 0;
+let jc = 0;
+
+let activeCategory = 'tutti';
+let searchQuery = '';
+let viewMode = localStorage.getItem(STORAGE_VIEW) === 'list' ? 'list' : 'grid';
+let modalDishNum = null;
+let deferredInstallPrompt = null;
+
+function safeJsonParse(raw, fallback) {
+  try {
+    const parsed = JSON.parse(raw);
+    return parsed !== null && parsed !== undefined ? parsed : fallback;
+  } catch (_) {
+    return fallback;
+  }
+}
+
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+/* --- Comunicazione backend (Google Apps Script) --- */
+function jGet(params, cb) {
+  const name = '__cb' + (++jc);
+  const url = SCRIPT_URL + '?callback=' + name + (params ? '&' + params : '');
+  const s = document.createElement('script');
+  let settled = false;
+
+  const timer = setTimeout(function () {
+    if (settled) return;
+    settled = true;
+    cleanup();
+    cb(new Error('timeout'), null);
+  }, 10000);
+
+  function cleanup() {
+    clearTimeout(timer);
+    delete window[name];
+    if (s.parentNode) s.parentNode.removeChild(s);
+  }
+
+  window[name] = function (data) {
+    if (settled) return;
+    settled = true;
+    cleanup();
+    cb(null, data);
+  };
+
+  s.onerror = function () {
+    if (settled) return;
+    settled = true;
+    cleanup();
+    cb(new Error('network'), null);
+  };
+
+  s.src = url;
+  document.head.appendChild(s);
+}
+
+function jPost(payload, cb) {
+  fetch(SCRIPT_URL, {
+    method: 'POST',
+    mode: 'no-cors',
+    headers: { 'Content-Type': 'text/plain' },
+    body: JSON.stringify(payload)
+  })
+    .then(function () {
+      cb(null, { ok: true });
+    })
+    .catch(function (err) {
+      cb(err, null);
+    });
+}
+
+/* --- Stato connessione e notifiche --- */
+function setStatus(state, text) {
+  const dot = document.getElementById('sdot');
+  const txt = document.getElementById('stxt');
+  if (dot) dot.className = 'sdot ' + state;
+  if (txt) txt.textContent = text;
+}
+
+function toast(msg, isError) {
+  const t = document.getElementById('toast');
+  if (!t) return;
+  t.textContent = msg;
+  t.className = 'toast' + (isError ? ' err-t' : '') + ' show';
+  clearTimeout(t._timer);
+  t._timer = setTimeout(function () {
+    t.classList.remove('show');
+  }, 2600);
+}
+
+/* --- Caricamento dati dal Foglio Google --- */
+function loadData(cb) {
+  if (!navigator.onLine) {
+    setStatus('warn', 'Offline');
+    updateSummaryBadge();
+    renderTags();
+    if (cb) cb(cachedOrders);
+    return;
+  }
+
+  setStatus('spin', 'Carico dati...');
+  jGet('', function (err, data) {
+    if (err || !data || !data.ok) {
+      setStatus('err', 'Errore rete');
+      updateSummaryBadge();
+      renderTags();
+      if (cb) cb(cachedOrders);
+      return;
+    }
+
+    setStatus('ok', 'Connesso');
+    cachedOrders = data.orders || {};
+    localStorage.setItem(STORAGE_ORDERS, JSON.stringify(cachedOrders));
+
+    Object.keys(cachedOrders).forEach(function (name) {
+      if (!persons.includes(name)) persons.push(name);
+    });
+    localStorage.setItem(STORAGE_PERSONS, JSON.stringify(persons));
+
+    renderTags();
+    updateSummaryBadge();
+    if (cb) cb(cachedOrders);
+  });
+}
+
+function updateSummaryBadge() {
+  const badge = document.getElementById('summaryBadge');
+  if (!badge) return;
+  const count = Object.keys(cachedOrders).filter(function (p) {
+    return cachedOrders[p] && cachedOrders[p].length > 0;
+  }).length;
+  badge.textContent = String(count);
+  badge.hidden = count === 0;
+}
+
+/* --- Gestione persone --- */
+function renderTags() {
+  const container = document.getElementById('ptags');
+  const hint = document.getElementById('personCountHint');
+  if (!container) return;
+  container.innerHTML = '';
+
+  persons.forEach(function (name) {
+    const done = cachedOrders[name] && cachedOrders[name].length > 0;
+    const isSel = name === currentPerson;
+
+    const wrap = document.createElement('div');
+    wrap.className = 'ptag-wrap' + (isSel ? ' sel' : '') + (done ? ' done' : '');
+
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'ptag';
+    btn.textContent = name;
+    btn.setAttribute('aria-pressed', isSel ? 'true' : 'false');
+    btn.addEventListener('click', function () {
+      selectPerson(name);
+    });
+
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'ptag-del';
+    del.textContent = '×';
+    del.setAttribute('aria-label', 'Elimina ' + name);
+    del.title = 'Elimina ' + name;
+    del.addEventListener('click', function (e) {
+      e.stopPropagation();
+      deletePerson(name);
+    });
+
+    wrap.appendChild(btn);
+    wrap.appendChild(del);
+    container.appendChild(wrap);
+  });
+
+  if (hint) {
+    const orderedCount = persons.filter(function (n) {
+      return cachedOrders[n] && cachedOrders[n].length > 0;
+    }).length;
+    hint.textContent = persons.length > 0 ? orderedCount + '/' + persons.length + ' pronti' : '';
+  }
+}
+
+function addPerson() {
+  const inp = document.getElementById('newName');
+  const name = inp.value.trim();
+  if (!name) return;
+
+  const existing = persons.find(function (p) {
+    return p.toLowerCase() === name.toLowerCase();
+  });
+  if (existing) {
+    toast('Nome già presente', true);
+    selectPerson(existing);
+    inp.value = '';
+    return;
+  }
+
+  persons.push(name);
+  localStorage.setItem(STORAGE_PERSONS, JSON.stringify(persons));
+  inp.value = '';
+  renderTags();
+  selectPerson(name);
+}
+
+function selectPerson(name) {
+  currentPerson = name;
+  renderTags();
+
+  document.getElementById('nomsg').hidden = true;
+  document.getElementById('oArea').hidden = false;
+  document.getElementById('bottomBar').hidden = false;
+  document.getElementById('bname').textContent = name;
+
+  const existing = cachedOrders[name] || [];
+  currentRows = existing.map(function (item) {
+    return {
+      id: ++rid,
+      num: normalizeDishNum(item.num),
+      qty: Math.max(1, parseInt(item.qty, 10) || 1)
+    };
+  });
+
+  renderOrderRows();
+  syncCatalogBadges();
+}
+
+/* --- Helpers anteprima immagine e segnaposto --- */
+function createPlaceholderEl(num, hideNum) {
+  const div = document.createElement('div');
+  div.className = 'img-placeholder';
+  const numSpan = document.createElement('span');
+  numSpan.className = 'img-placeholder-num';
+  numSpan.textContent = (!hideNum && num) ? '#' + num : 'RG';
+  const txtSpan = document.createElement('span');
+  txtSpan.className = 'img-placeholder-txt';
+  txtSpan.textContent = 'Foto non disp.';
+  div.appendChild(numSpan);
+  div.appendChild(txtSpan);
+  return div;
+}
+
+function populateDishMedia(container, num, altText, hideNum) {
+  container.innerHTML = '';
+  const path = getDishImagePath(num);
+  if (!path) {
+    container.appendChild(createPlaceholderEl(num, hideNum));
+    return;
+  }
+  const img = document.createElement('img');
+  img.src = path;
+  img.alt = altText || ('Piatto #' + num);
+  img.loading = 'lazy';
+  img.decoding = 'async';
+  img.onerror = function () {
+    if (img.parentNode) {
+      img.parentNode.replaceChild(createPlaceholderEl(num, hideNum), img);
+    }
+  };
+  container.appendChild(img);
+}
+
+/* --- Righe ordine della persona attiva --- */
+function getOrderQtyMap() {
+  const map = {};
+  currentRows.forEach(function (r) {
+    const k = normalizeDishNum(r.num);
+    if (k) {
+      map[k] = (map[k] || 0) + (parseInt(r.qty, 10) || 1);
+    }
+  });
+  return map;
+}
+
+function updateOrderCounters() {
+  let totalPortions = 0;
+  let validDishes = 0;
+  currentRows.forEach(function (r) {
+    if (normalizeDishNum(r.num)) {
+      validDishes++;
+      totalPortions += parseInt(r.qty, 10) || 1;
+    }
+  });
+
+  const label = totalPortions === 1 ? '1 portata' : totalPortions + ' portate';
+  const pill = document.getElementById('orderCountPill');
+  const bottomCount = document.getElementById('bottomCount');
+  const sub = document.getElementById('orderSub');
+
+  if (pill) pill.textContent = label;
+  if (bottomCount) bottomCount.textContent = label;
+  if (sub) {
+    sub.textContent = validDishes > 0
+      ? validDishes + (validDishes === 1 ? ' piatto scelto' : ' piatti scelti') + ' · tocca la foto per ingrandire'
+      : 'Tocca i piatti qui sotto oppure inserisci il numero';
+  }
+}
+
+function renderOrderRows() {
+  const container = document.getElementById('drows');
+  if (!container) return;
+  container.innerHTML = '';
+
+  if (currentRows.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'drow-empty';
+    empty.textContent = 'Nessun piatto ancora selezionato.';
+    container.appendChild(empty);
+    updateOrderCounters();
+    return;
+  }
+
+  currentRows.forEach(function (row) {
+    const el = document.createElement('div');
+    el.className = 'drow';
+    el.dataset.id = String(row.id);
+
+    const thumbBtn = document.createElement('button');
+    thumbBtn.type = 'button';
+    thumbBtn.className = 'dthumb-btn';
+    thumbBtn.setAttribute('aria-label', 'Ingrandisci foto piatto');
+    populateDishMedia(thumbBtn, row.num, getDishName(row.num));
+    thumbBtn.addEventListener('click', function () {
+      const k = normalizeDishNum(row.num);
+      if (k) openPhotoModal(k);
+    });
+
+    const info = document.createElement('div');
+    info.className = 'dinfo';
+
+    const numInput = document.createElement('input');
+    numInput.type = 'number';
+    numInput.inputMode = 'numeric';
+    numInput.min = '1';
+    numInput.max = '999';
+    numInput.placeholder = 'N°';
+    numInput.className = 'dnum';
+    numInput.value = row.num;
+    numInput.autocomplete = 'off';
+    numInput.setAttribute('aria-label', 'Numero piatto');
+
+    const nameSpan = document.createElement('span');
+    nameSpan.className = 'dname';
+    updateRowNameEl(nameSpan, row.num);
+
+    numInput.addEventListener('input', function () {
+      row.num = normalizeDishNum(numInput.value);
+      updateRowNameEl(nameSpan, row.num);
+      populateDishMedia(thumbBtn, row.num, getDishName(row.num));
+      updateOrderCounters();
+      syncCatalogBadges();
+    });
+
+    info.appendChild(numInput);
+    info.appendChild(nameSpan);
+
+    const qctrl = document.createElement('div');
+    qctrl.className = 'qctrl';
+
+    const minusBtn = document.createElement('button');
+    minusBtn.type = 'button';
+    minusBtn.className = 'qbtn';
+    minusBtn.textContent = '−';
+    minusBtn.setAttribute('aria-label', 'Diminuisci quantità');
+
+    const qval = document.createElement('span');
+    qval.className = 'qval';
+    qval.textContent = String(row.qty);
+
+    const plusBtn = document.createElement('button');
+    plusBtn.type = 'button';
+    plusBtn.className = 'qbtn';
+    plusBtn.textContent = '+';
+    plusBtn.setAttribute('aria-label', 'Aumenta quantità');
+
+    minusBtn.addEventListener('click', function () {
+      if (row.qty > 1) {
+        row.qty--;
+        qval.textContent = String(row.qty);
+        updateOrderCounters();
+        syncCatalogBadges();
+      } else {
+        removeOrderRow(row.id);
+      }
+    });
+
+    plusBtn.addEventListener('click', function () {
+      if (row.qty < 99) {
+        row.qty++;
+        qval.textContent = String(row.qty);
+        updateOrderCounters();
+        syncCatalogBadges();
+      }
+    });
+
+    qctrl.appendChild(minusBtn);
+    qctrl.appendChild(qval);
+    qctrl.appendChild(plusBtn);
+
+    const delBtn = document.createElement('button');
+    delBtn.type = 'button';
+    delBtn.className = 'delbtn';
+    delBtn.textContent = '×';
+    delBtn.setAttribute('aria-label', 'Rimuovi piatto');
+    delBtn.addEventListener('click', function () {
+      removeOrderRow(row.id);
+    });
+
+    const actions = document.createElement('div');
+    actions.className = 'dactions';
+    actions.appendChild(qctrl);
+    actions.appendChild(delBtn);
+
+    const rowMain = document.createElement('div');
+    rowMain.className = 'drow-main';
+    rowMain.appendChild(info);
+    rowMain.appendChild(actions);
+
+    el.appendChild(thumbBtn);
+    el.appendChild(rowMain);
+    container.appendChild(el);
+  });
+
+  updateOrderCounters();
+}
+
+function updateRowNameEl(el, rawNum) {
+  const k = normalizeDishNum(rawNum);
+  if (!k) {
+    el.textContent = '';
+    el.classList.remove('notfound');
+    return;
+  }
+  const name = getDishName(k);
+  el.textContent = name || 'non trovato';
+  el.classList.toggle('notfound', !name);
+}
+
+function addManualRow() {
+  const row = { id: ++rid, num: '', qty: 1 };
+  currentRows.push(row);
+  renderOrderRows();
+  const lastInput = document.querySelector('#drows .drow:last-child .dnum');
+  if (lastInput) lastInput.focus();
+}
+
+function removeOrderRow(rowId) {
+  currentRows = currentRows.filter(function (r) {
+    return r.id !== rowId;
+  });
+  renderOrderRows();
+  syncCatalogBadges();
+}
+
+function addDishToOrder(rawNum) {
+  const k = normalizeDishNum(rawNum);
+  if (!k) return;
+
+  const existing = currentRows.find(function (r) {
+    return normalizeDishNum(r.num) === k;
+  });
+
+  if (existing) {
+    if (existing.qty < 99) existing.qty++;
+  } else {
+    const emptyRow = currentRows.find(function (r) {
+      return !normalizeDishNum(r.num);
+    });
+    if (emptyRow) {
+      emptyRow.num = k;
+      emptyRow.qty = 1;
+    } else {
+      currentRows.push({ id: ++rid, num: k, qty: 1 });
+    }
+  }
+
+  renderOrderRows();
+  syncCatalogBadges();
+
+  const name = getDishName(k);
+  toast('+1 #' + k + (name ? ' ' + name : ''));
+}
+
+/* --- Catalogo sfogliabile e ricerca --- */
+function renderCategoryBar() {
+  const bar = document.getElementById('catBar');
+  if (!bar) return;
+  bar.innerHTML = '';
+
+  MENU_CATEGORIES.forEach(function (cat) {
+    const btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'cat-pill' + (cat.id === activeCategory ? ' active' : '');
+    btn.textContent = cat.label;
+    btn.setAttribute('role', 'tab');
+    btn.setAttribute('aria-selected', cat.id === activeCategory ? 'true' : 'false');
+    btn.addEventListener('click', function () {
+      activeCategory = cat.id;
+      renderCategoryBar();
+      renderCatalog();
+    });
+    bar.appendChild(btn);
+  });
+}
+
+function setViewMode(mode) {
+  viewMode = mode === 'list' ? 'list' : 'grid';
+  localStorage.setItem(STORAGE_VIEW, viewMode);
+
+  const gridBtn = document.getElementById('viewGridBtn');
+  const listBtn = document.getElementById('viewListBtn');
+  const grid = document.getElementById('catalogGrid');
+
+  if (gridBtn) {
+    gridBtn.classList.toggle('active', viewMode === 'grid');
+    gridBtn.setAttribute('aria-pressed', viewMode === 'grid' ? 'true' : 'false');
+  }
+  if (listBtn) {
+    listBtn.classList.toggle('active', viewMode === 'list');
+    listBtn.setAttribute('aria-pressed', viewMode === 'list' ? 'true' : 'false');
+  }
+  if (grid) {
+    grid.classList.toggle('list-view', viewMode === 'list');
+  }
+}
+
+function renderCatalog() {
+  const grid = document.getElementById('catalogGrid');
+  const quickWrap = document.getElementById('quickNumWrap');
+  if (!grid) return;
+
+  const q = normalizeSearchText(searchQuery);
+  const qNum = /^\d+$/.test(q) ? normalizeDishNum(q) : '';
+
+  const filtered = MENU_LIST.filter(function (dish) {
+    if (!q && activeCategory !== 'tutti' && dish.category !== activeCategory) {
+      return false;
+    }
+    if (!q) return true;
+    if (qNum) {
+      return dish.num === qNum || dish.num.indexOf(qNum) === 0 || dish.pad.indexOf(q) !== -1;
+    }
+    return dish.search.indexOf(q) !== -1;
+  });
+
+  /* Se l'utente digita un numero non presente nel dizionario, offri comunque aggiunta rapida */
+  if (quickWrap) {
+    if (qNum && !MENU[qNum]) {
+      quickWrap.innerHTML = '';
+      const qBtn = document.createElement('button');
+      qBtn.type = 'button';
+      qBtn.className = 'quick-num-btn';
+      qBtn.textContent = '+ Aggiungi comunque il piatto #' + qNum;
+      qBtn.addEventListener('click', function () {
+        addDishToOrder(qNum);
+      });
+      quickWrap.appendChild(qBtn);
+      quickWrap.hidden = false;
+    } else {
+      quickWrap.hidden = true;
+      quickWrap.innerHTML = '';
+    }
+  }
+
+  grid.innerHTML = '';
+  grid.classList.toggle('list-view', viewMode === 'list');
+
+  if (filtered.length === 0) {
+    const empty = document.createElement('div');
+    empty.className = 'catalog-empty';
+    empty.textContent = 'Nessun piatto trovato per "' + searchQuery.trim() + '".';
+    grid.appendChild(empty);
+    return;
+  }
+
+  const qtyMap = getOrderQtyMap();
+  const frag = document.createDocumentFragment();
+
+  filtered.forEach(function (dish) {
+    const qty = qtyMap[dish.num] || 0;
+    const card = document.createElement('button');
+    card.type = 'button';
+    card.className = 'dish-card' + (qty > 0 ? ' in-order' : '');
+    card.dataset.num = dish.num;
+    card.setAttribute('aria-label', 'Aggiungi piatto ' + dish.num + ' ' + dish.name);
+
+    const media = document.createElement('div');
+    media.className = 'dish-media';
+    populateDishMedia(media, dish.num, dish.name, true);
+
+    const numBadge = document.createElement('span');
+    numBadge.className = 'dish-badge-num';
+    numBadge.textContent = '#' + dish.num;
+    media.appendChild(numBadge);
+
+    const qtyBadge = document.createElement('span');
+    qtyBadge.className = 'dish-badge-qty';
+    qtyBadge.textContent = '×' + qty;
+    qtyBadge.hidden = qty === 0;
+
+    const body = document.createElement('div');
+    body.className = 'dish-body';
+    const nameEl = document.createElement('span');
+    nameEl.className = 'dish-name';
+    nameEl.textContent = dish.name;
+    body.appendChild(nameEl);
+
+    card.appendChild(media);
+    card.appendChild(body);
+    card.appendChild(qtyBadge);
+
+    card.addEventListener('click', function () {
+      addDishToOrder(dish.num);
+    });
+
+    frag.appendChild(card);
+  });
+
+  grid.appendChild(frag);
+}
+
+function syncCatalogBadges() {
+  const qtyMap = getOrderQtyMap();
+  const cards = document.querySelectorAll('#catalogGrid .dish-card');
+  cards.forEach(function (card) {
+    const num = card.dataset.num;
+    const qty = qtyMap[num] || 0;
+    card.classList.toggle('in-order', qty > 0);
+    const badge = card.querySelector('.dish-badge-qty');
+    if (badge) {
+      badge.textContent = '×' + qty;
+      badge.hidden = qty === 0;
+    }
+  });
+}
+
+/* --- Modale foto ingrandita --- */
+function openPhotoModal(num) {
+  const k = normalizeDishNum(num);
+  if (!k) return;
+  modalDishNum = k;
+
+  const modal = document.getElementById('photoModal');
+  const title = document.getElementById('modalTitle');
+  const body = document.getElementById('modalBody');
+  const name = getDishName(k);
+
+  title.textContent = '#' + k + (name ? ' — ' + name : '');
+  populateDishMedia(body, k, name);
+  modal.hidden = false;
+}
+
+function closePhotoModal() {
+  const modal = document.getElementById('photoModal');
+  if (modal) modal.hidden = true;
+  modalDishNum = null;
+}
+
+/* --- Salvataggio ordine --- */
+function saveOrder() {
+  if (!currentPerson) return;
+
+  /* Normalizza e aggrega eventuali numeri ripetuti */
+  const mergedMap = {};
+  const orderOfKeys = [];
+  currentRows.forEach(function (r) {
+    const k = normalizeDishNum(r.num);
+    if (!k) return;
+    const q = Math.max(1, parseInt(r.qty, 10) || 1);
+    if (!mergedMap[k]) {
+      mergedMap[k] = q;
+      orderOfKeys.push(k);
+    } else {
+      mergedMap[k] += q;
+    }
+  });
+
+  const items = orderOfKeys.map(function (k) {
+    return { num: k, qty: mergedMap[k] };
+  });
+
+  if (items.length === 0) {
+    toast('Inserisci almeno un piatto', true);
+    return;
+  }
+
+  if (!navigator.onLine) {
+    toast('Sei offline: riconnettiti per inviare l\'ordine', true);
+    setStatus('warn', 'Offline');
+    return;
+  }
+
+  const btn = document.getElementById('saveBtn');
+  btn.disabled = true;
+  btn.textContent = 'Salvataggio...';
+  setStatus('spin', 'Invio...');
+
+  jPost({ person: currentPerson, items: items }, function (err) {
+    btn.disabled = false;
+    btn.textContent = 'Salva il mio ordine';
+    if (err) {
+      setStatus('err', 'Errore invio');
+      toast('Errore di invio, riprova', true);
+      return;
+    }
+
+    cachedOrders[currentPerson] = items;
+    localStorage.setItem(STORAGE_ORDERS, JSON.stringify(cachedOrders));
+    currentRows = items.map(function (item) {
+      return { id: ++rid, num: item.num, qty: item.qty };
+    });
+    renderOrderRows();
+    renderTags();
+    updateSummaryBadge();
+    syncCatalogBadges();
+    setStatus('ok', 'Salvato');
+    toast('Ordine di ' + currentPerson + ' salvato');
+  });
+}
+
+/* --- Riepilogo, eliminazione, azzeramento e stampa adattiva --- */
+function applyPrintSizing(uniqueDishCount) {
+  const rowsPerCol = Math.ceil(uniqueDishCount / 2);
+  const root = document.documentElement.style;
+
+  if (rowsPerCol <= 22) {
+    root.setProperty('--print-font', '10pt');
+    root.setProperty('--print-name-font', '9pt');
+    root.setProperty('--print-pad', '4pt');
+    root.setProperty('--print-gap', '22pt');
+  } else if (rowsPerCol <= 30) {
+    root.setProperty('--print-font', '9pt');
+    root.setProperty('--print-name-font', '8pt');
+    root.setProperty('--print-pad', '2.5pt');
+    root.setProperty('--print-gap', '18pt');
+  } else if (rowsPerCol <= 40) {
+    root.setProperty('--print-font', '8pt');
+    root.setProperty('--print-name-font', '7.2pt');
+    root.setProperty('--print-pad', '1.5pt');
+    root.setProperty('--print-gap', '14pt');
+  } else {
+    root.setProperty('--print-font', '7pt');
+    root.setProperty('--print-name-font', '6.5pt');
+    root.setProperty('--print-pad', '1pt');
+    root.setProperty('--print-gap', '12pt');
+  }
+}
+
+function renderSummary(orders) {
+  const el = document.getElementById('sumContent');
+  if (!el) return;
+
+  const data = orders || {};
+  const conf = Object.keys(data).filter(function (p) {
+    return data[p] && data[p].length > 0;
+  });
+
+  if (conf.length === 0) {
+    el.innerHTML = '<div class="empty-state"><p>Nessun ordine salvato al momento.</p></div>';
+    return;
+  }
+
+  let html = '';
+  conf.forEach(function (person, idx) {
+    const items = data[person];
+    const tot = items.reduce(function (sum, item) {
+      return sum + (parseInt(item.qty, 10) || 0);
+    }, 0);
+
+    html += '<div class="pcard">';
+    html += '<div class="pch">';
+    html += '<span class="pcn">' + escapeHtml(person) + '</span>';
+    html += '<span class="pch-right">';
+    html += '<span class="pcc">' + tot + (tot === 1 ? ' portata' : ' portate') + '</span>';
+    html += '<button type="button" class="delperson" data-idx="' + idx + '" aria-label="Elimina ordine di ' + escapeHtml(person) + '">×</button>';
+    html += '</span></div>';
+    html += '<div class="pcb">';
+    items.forEach(function (item) {
+      const k = normalizeDishNum(item.num);
+      const name = getDishName(k);
+      html += '<div class="oi">';
+      html += '<span class="oinum">#' + escapeHtml(k) + '</span>';
+      html += '<span class="oiname">' + escapeHtml(name || 'Piatto #' + k) + '</span>';
+      html += '<span class="oiqty">× ' + (parseInt(item.qty, 10) || 1) + '</span>';
+      html += '</div>';
+    });
+    html += '</div></div>';
+  });
+
+  const totalsMap = {};
+  conf.forEach(function (person) {
+    data[person].forEach(function (item) {
+      const k = normalizeDishNum(item.num);
+      if (!k) return;
+      totalsMap[k] = (totalsMap[k] || 0) + (parseInt(item.qty, 10) || 1);
+    });
+  });
+
+  const sortedKeys = Object.keys(totalsMap).sort(function (a, b) {
+    return (parseInt(a, 10) || 0) - (parseInt(b, 10) || 0);
+  });
+
+  const grandTotal = sortedKeys.reduce(function (sum, k) {
+    return sum + totalsMap[k];
+  }, 0);
+
+  applyPrintSizing(sortedKeys.length);
+
+  const printMeta = document.getElementById('printMeta');
+  if (printMeta) {
+    const now = new Date();
+    const dateStr = now.toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    const timeStr = now.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+    printMeta.textContent = dateStr + ' ' + timeStr + ' · ' + conf.length + (conf.length === 1 ? ' persona' : ' persone') + ' · ' + sortedKeys.length + ' piatti diversi';
+  }
+
+  html += '<div class="tcard">';
+  html += '<div class="ttitle">Totale cumulativo per piatto</div>';
+  html += '<div class="ti-grid">';
+  sortedKeys.forEach(function (k) {
+    const name = getDishName(k);
+    html += '<div class="ti">';
+    html += '<span class="tinum">#' + escapeHtml(k) + '</span>';
+    html += '<span class="tiname">' + escapeHtml(name || 'Piatto #' + k) + '</span>';
+    html += '<span class="tiqty">' + totalsMap[k] + '</span>';
+    html += '</div>';
+  });
+  html += '</div>';
+  html += '<div class="grand">';
+  html += '<div><div class="glbl">Totale portate</div><div class="gsub">' + conf.length + (conf.length === 1 ? ' persona' : ' persone') + '</div></div>';
+  html += '<div class="gnum">' + grandTotal + '</div>';
+  html += '</div></div>';
+
+  el.innerHTML = html;
+
+  el.querySelectorAll('.delperson').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      const idx = parseInt(btn.dataset.idx, 10);
+      if (conf[idx]) deletePerson(conf[idx]);
+    });
+  });
+}
+
+function deletePerson(name) {
+  const hasOrder = cachedOrders[name] && cachedOrders[name].length > 0;
+  const msg = hasOrder
+    ? 'Eliminare ' + name + ' e il suo ordine salvato?'
+    : 'Eliminare il nome "' + name + '"?';
+  if (!confirm(msg)) return;
+
+  function removeLocally() {
+    delete cachedOrders[name];
+    persons = persons.filter(function (n) {
+      return n !== name;
+    });
+    localStorage.setItem(STORAGE_PERSONS, JSON.stringify(persons));
+    localStorage.setItem(STORAGE_ORDERS, JSON.stringify(cachedOrders));
+
+    if (currentPerson === name) {
+      currentPerson = null;
+      currentRows = [];
+      document.getElementById('oArea').hidden = true;
+      document.getElementById('bottomBar').hidden = true;
+      document.getElementById('nomsg').hidden = false;
+    }
+
+    renderTags();
+    updateSummaryBadge();
+    renderSummary(cachedOrders);
+  }
+
+  if (!hasOrder) {
+    removeLocally();
+    toast('Nome "' + name + '" eliminato');
+    return;
+  }
+
+  if (!navigator.onLine) {
+    toast('Sei offline: impossibile eliminare l\'ordine dal foglio ora', true);
+    return;
+  }
+
+  setStatus('spin', 'Elimino...');
+  jPost({ person: name, items: [] }, function (err) {
+    if (err) {
+      setStatus('err', 'Errore');
+      toast('Errore durante l\'eliminazione', true);
+      return;
+    }
+
+    removeLocally();
+    setStatus('ok', 'Connesso');
+    toast('Ordine di ' + name + ' eliminato');
+  });
+}
+
+function doReset() {
+  if (!confirm('Cancellare TUTTI gli ordini?')) return;
+  if (!navigator.onLine) {
+    toast('Sei offline: impossibile azzerare ora', true);
+    return;
+  }
+
+  setStatus('spin', 'Azzeramento...');
+  jGet('action=reset', function (err, data) {
+    if (err || !data || !data.ok) {
+      setStatus('err', 'Errore');
+      toast('Errore durante l\'azzeramento', true);
+      return;
+    }
+
+    cachedOrders = {};
+    persons = [];
+    currentPerson = null;
+    currentRows = [];
+    localStorage.removeItem(STORAGE_PERSONS);
+    localStorage.removeItem(STORAGE_ORDERS);
+
+    renderTags();
+    updateSummaryBadge();
+    document.getElementById('oArea').hidden = true;
+    document.getElementById('bottomBar').hidden = true;
+    document.getElementById('nomsg').hidden = false;
+    document.getElementById('sumContent').innerHTML = '<div class="empty-state"><p>Nessun ordine.</p></div>';
+    setStatus('ok', 'Azzerato');
+    toast('Tutti gli ordini cancellati');
+  });
+}
+
+function doPrint() {
+  if (!navigator.onLine) {
+    renderSummary(cachedOrders);
+    setTimeout(function () { window.print(); }, 150);
+    return;
+  }
+  loadData(function (orders) {
+    renderSummary(orders);
+    setTimeout(function () { window.print(); }, 350);
+  });
+}
+
+/* --- Navigazione Tab --- */
+function showTab(tabName) {
+  document.querySelectorAll('.panel').forEach(function (p) {
+    p.classList.toggle('active', p.id === 'tab-' + tabName);
+  });
+  document.querySelectorAll('.tab-btn').forEach(function (b) {
+    const active = b.dataset.tab === tabName;
+    b.classList.toggle('active', active);
+    b.setAttribute('aria-selected', active ? 'true' : 'false');
+  });
+
+  if (tabName === 'summary') {
+    document.getElementById('sumContent').innerHTML = '<div class="loading-msg">Caricamento riepilogo...</div>';
+    loadData(renderSummary);
+  }
+}
+
+/* --- Registrazione Service Worker & Installazione PWA --- */
+function registerServiceWorker() {
+  if ('serviceWorker' in navigator) {
+    window.addEventListener('load', function () {
+      navigator.serviceWorker.register('./sw.js').catch(function () {
+        /* Ignora silenziosamente se non supportato o bloccato */
+      });
+    });
+  }
+}
+
+function setupInstallPrompt() {
+  const btn = document.getElementById('installBtn');
+  if (!btn) return;
+
+  window.addEventListener('beforeinstallprompt', function (e) {
+    e.preventDefault();
+    deferredInstallPrompt = e;
+    btn.hidden = false;
+  });
+
+  btn.addEventListener('click', function () {
+    if (!deferredInstallPrompt) return;
+    deferredInstallPrompt.prompt();
+    deferredInstallPrompt.userChoice.then(function () {
+      deferredInstallPrompt = null;
+      btn.hidden = true;
+    });
+  });
+
+  window.addEventListener('appinstalled', function () {
+    deferredInstallPrompt = null;
+    btn.hidden = true;
+    toast('App installata sulla schermata Home');
+  });
+}
+
+/* --- Inizializzazione --- */
+function init() {
+  /* Tab */
+  document.querySelectorAll('.tab-btn').forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      showTab(btn.dataset.tab);
+    });
+  });
+
+  /* Persone */
+  document.getElementById('addPersonBtn').addEventListener('click', addPerson);
+  document.getElementById('newName').addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') addPerson();
+  });
+
+  /* Ordine */
+  document.getElementById('addRowBtn').addEventListener('click', addManualRow);
+  document.getElementById('saveBtn').addEventListener('click', saveOrder);
+  document.getElementById('scrollToOrderBtn').addEventListener('click', function () {
+    const card = document.getElementById('orderCard');
+    if (card) card.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  });
+
+  /* Catalogo */
+  document.getElementById('viewGridBtn').addEventListener('click', function () { setViewMode('grid'); });
+  document.getElementById('viewListBtn').addEventListener('click', function () { setViewMode('list'); });
+
+  const searchInp = document.getElementById('dishSearch');
+  const clearBtn = document.getElementById('clearSearchBtn');
+  searchInp.addEventListener('input', function () {
+    searchQuery = searchInp.value;
+    clearBtn.hidden = searchQuery.length === 0;
+    renderCatalog();
+  });
+  searchInp.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter') {
+      const qNum = normalizeDishNum(searchInp.value);
+      if (qNum && /^\d+$/.test(searchInp.value.trim())) {
+        e.preventDefault();
+        addDishToOrder(qNum);
+        searchInp.value = '';
+        searchQuery = '';
+        clearBtn.hidden = true;
+        renderCatalog();
+      }
+    }
+  });
+  clearBtn.addEventListener('click', function () {
+    searchInp.value = '';
+    searchQuery = '';
+    clearBtn.hidden = true;
+    renderCatalog();
+    searchInp.focus();
+  });
+
+  /* Riepilogo */
+  document.getElementById('refreshBtn').addEventListener('click', function () {
+    loadData(renderSummary);
+  });
+  document.getElementById('resetBtn').addEventListener('click', doReset);
+  document.getElementById('printBtn').addEventListener('click', doPrint);
+
+  /* Modale foto */
+  document.getElementById('modalCloseBtn').addEventListener('click', closePhotoModal);
+  document.getElementById('photoModal').addEventListener('click', function (e) {
+    if (e.target.id === 'photoModal') closePhotoModal();
+  });
+  document.getElementById('modalAddBtn').addEventListener('click', function () {
+    if (modalDishNum) {
+      addDishToOrder(modalDishNum);
+      closePhotoModal();
+    }
+  });
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape') closePhotoModal();
+  });
+
+  /* Eventi online/offline */
+  window.addEventListener('online', function () {
+    loadData();
+  });
+  window.addEventListener('offline', function () {
+    setStatus('warn', 'Offline');
+  });
+
+  /* Primo rendering */
+  renderCategoryBar();
+  setViewMode(viewMode);
+  renderCatalog();
+  renderTags();
+  updateSummaryBadge();
+  registerServiceWorker();
+  setupInstallPrompt();
+  loadData();
+}
+
+document.addEventListener('DOMContentLoaded', init);
