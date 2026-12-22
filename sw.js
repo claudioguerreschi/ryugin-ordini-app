@@ -1,15 +1,15 @@
 /* Service Worker - Ryu Gin Ordini PWA */
 'use strict';
 
-const SHELL_CACHE = 'ryugin-shell-v6';
+const SHELL_CACHE = 'ryugin-shell-v7';
 const IMG_CACHE = 'ryugin-img-v1';
 
 const SHELL_ASSETS = [
   './',
   './index.html',
-  './style.css?v=6',
+  './style.css?v=7',
   './menu.js?v=4',
-  './app.js?v=6',
+  './app.js?v=7',
   './manifest.webmanifest',
   './icons/favicon.svg',
   './icons/apple-touch-icon.png',

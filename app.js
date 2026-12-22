@@ -999,19 +999,21 @@ function doReset() {
 }
 
 function doPrint() {
-  if (!navigator.onLine) {
-    renderSummary(cachedOrders);
-    setTimeout(function () { window.print(); }, 150);
-    return;
-  }
-  loadData(function (orders) {
-    renderSummary(orders);
-    setTimeout(function () { window.print(); }, 350);
-  });
+  hideToast();
+  renderSummary(cachedOrders);
+  window.print();
+}
+
+function hideToast() {
+  const t = document.getElementById('toast');
+  if (!t) return;
+  clearTimeout(t._timer);
+  t.classList.remove('show');
 }
 
 /* --- Navigazione Tab --- */
 function showTab(tabName) {
+  hideToast();
   document.querySelectorAll('.panel').forEach(function (p) {
     p.classList.toggle('active', p.id === 'tab-' + tabName);
   });

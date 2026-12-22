@@ -1480,7 +1480,9 @@ button {
   position: fixed;
   bottom: calc(82px + env(safe-area-inset-bottom));
   left: 50%;
-  transform: translateX(-50%) translateY(120px);
+  transform: translateX(-50%) translateY(24px);
+  opacity: 0;
+  visibility: hidden;
   background: var(--green);
   color: var(--white);
   padding: 11px 20px;
@@ -1488,7 +1490,7 @@ button {
   font-size: 0.85rem;
   font-weight: 600;
   z-index: 300;
-  transition: transform 0.25s ease;
+  transition: transform 0.22s ease, opacity 0.22s ease, visibility 0.22s ease;
   box-shadow: 0 4px 18px rgba(0, 0, 0, 0.3);
   max-width: calc(100vw - 24px);
   text-align: center;
@@ -1500,6 +1502,8 @@ button {
 }
 
 .toast.show {
+  opacity: 1;
+  visibility: visible;
   transform: translateX(-50%) translateY(0);
 }
 
@@ -1540,8 +1544,17 @@ button {
     print-color-adjust: exact;
   }
 
+  html,
   body {
     min-height: auto !important;
+    height: auto !important;
+    overflow: visible !important;
+  }
+
+  .main,
+  .container,
+  .card {
+    overflow: visible !important;
   }
 
   .app-header,
