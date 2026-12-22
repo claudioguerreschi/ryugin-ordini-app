@@ -7,7 +7,7 @@ const STORAGE_ORDERS = 'ryugin_orders_cache';
 const STORAGE_VIEW = 'ryugin_view';
 const STORAGE_OWNER = 'ryugin_owner';
 const STORAGE_ADMIN = 'ryugin_admin_session';
-const ADMIN_PIN = '1234';
+const ADMIN_PIN = '8765';
 
 let persons = safeJsonParse(localStorage.getItem(STORAGE_PERSONS), []);
 let cachedOrders = safeJsonParse(localStorage.getItem(STORAGE_ORDERS), {});
