@@ -998,6 +998,201 @@ function doReset() {
   });
 }
 
+/* --- Generazione PDF A4 client-side (funziona anche su Android/iOS PWA) --- */
+function pdfEscapeText(str) {
+  let out = '';
+  const s = String(str || '');
+  for (let i = 0; i < s.length; i++) {
+    let code = s.charCodeAt(i);
+    if (code === 0x2014 || code === 0x2013) code = 0x2D; /* em/en dash -> - */
+    else if (code === 0x00D7) code = 0x78; /* × -> x */
+    else if (code === 0x00B7) code = 0x2D; /* · -> - */
+    else if (code > 255) code = 0x3F;
+    if (code === 0x28 || code === 0x29 || code === 0x5C) {
+      out += '\\' + String.fromCharCode(code);
+    } else if (code >= 32 && code <= 126) {
+      out += String.fromCharCode(code);
+    } else if (code >= 128 && code <= 255) {
+      out += '\\' + code.toString(8).padStart(3, '0');
+    } else {
+      out += ' ';
+    }
+  }
+  return out;
+}
+
+function buildTotalsPdfBlob(orders) {
+  const data = orders || {};
+  const conf = Object.keys(data).filter(function (p) {
+    return data[p] && data[p].length > 0;
+  });
+
+  const totalsMap = {};
+  conf.forEach(function (person) {
+    data[person].forEach(function (item) {
+      const k = normalizeDishNum(item.num);
+      if (!k) return;
+      totalsMap[k] = (totalsMap[k] || 0) + (parseInt(item.qty, 10) || 1);
+    });
+  });
+
+  const sortedKeys = Object.keys(totalsMap).sort(function (a, b) {
+    return (parseInt(a, 10) || 0) - (parseInt(b, 10) || 0);
+  });
+
+  if (sortedKeys.length === 0) return null;
+
+  const grandTotal = sortedKeys.reduce(function (sum, k) {
+    return sum + totalsMap[k];
+  }, 0);
+
+  const pageW = 595.28;
+  const pageH = 841.89;
+  const marginX = 34;
+  const marginTop = 36;
+  const marginBottom = 34;
+  const colGap = 20;
+  const usableW = pageW - marginX * 2;
+  const colW = (usableW - colGap) / 2;
+
+  const now = new Date();
+  const dateStr = now.toLocaleDateString('it-IT', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  const timeStr = now.toLocaleTimeString('it-IT', { hour: '2-digit', minute: '2-digit' });
+  const metaText = dateStr + ' ' + timeStr + '  -  ' + conf.length + (conf.length === 1 ? ' persona' : ' persone') + '  -  ' + sortedKeys.length + ' piatti diversi';
+
+  const rowsPerCol = Math.ceil(sortedKeys.length / 2);
+  const headerH = 58;
+  const footerH = 44;
+  const availH = pageH - marginTop - marginBottom - headerH - footerH;
+  const rowH = Math.min(20, Math.max(10.5, Math.floor(availH / Math.max(1, rowsPerCol))));
+  const fontSize = Math.min(10, Math.max(6.8, Number((rowH * 0.54).toFixed(1))));
+  const nameFontSize = Number((fontSize * 0.9).toFixed(1));
+  const maxNameChars = Math.max(16, Math.floor((colW - 62) / (nameFontSize * 0.56)));
+
+  const cmds = [];
+  cmds.push('0 0 0 RG 0 0 0 rg');
+
+  /* Intestazione */
+  const titleY = pageH - marginTop - 16;
+  cmds.push('BT /F2 16 Tf ' + marginX.toFixed(2) + ' ' + titleY.toFixed(2) + ' Td (' + pdfEscapeText('Ryu Gin - Riepilogo Ordinazioni') + ') Tj ET');
+  const metaY = titleY - 15;
+  cmds.push('0.25 0.25 0.25 rg');
+  cmds.push('BT /F1 9 Tf ' + marginX.toFixed(2) + ' ' + metaY.toFixed(2) + ' Td (' + pdfEscapeText(metaText) + ') Tj ET');
+  cmds.push('0 0 0 rg');
+
+  const ruleY = metaY - 9;
+  cmds.push('1.2 w ' + marginX.toFixed(2) + ' ' + ruleY.toFixed(2) + ' m ' + (pageW - marginX).toFixed(2) + ' ' + ruleY.toFixed(2) + ' l S');
+
+  const subHdrY = ruleY - 14;
+  cmds.push('BT /F2 9 Tf ' + marginX.toFixed(2) + ' ' + subHdrY.toFixed(2) + ' Td (' + pdfEscapeText('TOTALE CUMULATIVO PER PIATTO') + ') Tj ET');
+
+  /* Griglia 2 colonne */
+  const startY = subHdrY - 10;
+  for (let i = 0; i < sortedKeys.length; i++) {
+    const k = sortedKeys[i];
+    const col = i < rowsPerCol ? 0 : 1;
+    const rowIdx = col === 0 ? i : i - rowsPerCol;
+    const x = marginX + col * (colW + colGap);
+    const yTop = startY - rowIdx * rowH;
+    const textY = yTop - rowH * 0.72;
+    const lineY = yTop - rowH;
+
+    let name = getDishName(k) || ('Piatto #' + k);
+    if (name.length > maxNameChars) {
+      name = name.slice(0, maxNameChars - 1).trim() + '.';
+    }
+    const qtyStr = String(totalsMap[k]);
+    const qtyX = x + colW - qtyStr.length * (fontSize * 0.62);
+
+    cmds.push('0 0 0 rg');
+    cmds.push('BT /F2 ' + fontSize + ' Tf ' + x.toFixed(2) + ' ' + textY.toFixed(2) + ' Td (' + pdfEscapeText('#' + k) + ') Tj ET');
+    cmds.push('BT /F1 ' + nameFontSize + ' Tf ' + (x + 30).toFixed(2) + ' ' + textY.toFixed(2) + ' Td (' + pdfEscapeText(name) + ') Tj ET');
+    cmds.push('BT /F2 ' + fontSize + ' Tf ' + qtyX.toFixed(2) + ' ' + textY.toFixed(2) + ' Td (' + pdfEscapeText(qtyStr) + ') Tj ET');
+
+    cmds.push('0.78 0.78 0.78 RG 0.4 w ' + x.toFixed(2) + ' ' + lineY.toFixed(2) + ' m ' + (x + colW).toFixed(2) + ' ' + lineY.toFixed(2) + ' l S');
+  }
+
+  /* Box totale portate in fondo */
+  const gridBottomY = startY - rowsPerCol * rowH;
+  const boxH = 32;
+  const boxY = Math.max(marginBottom, gridBottomY - boxH - 12);
+  cmds.push('0 0 0 RG 1.4 w ' + marginX.toFixed(2) + ' ' + boxY.toFixed(2) + ' ' + usableW.toFixed(2) + ' ' + boxH.toFixed(2) + ' re S');
+  cmds.push('0 0 0 rg');
+  cmds.push('BT /F2 11 Tf ' + (marginX + 12).toFixed(2) + ' ' + (boxY + 11).toFixed(2) + ' Td (' + pdfEscapeText('TOTALE PORTATE (' + conf.length + (conf.length === 1 ? ' persona)' : ' persone)')) + ') Tj ET');
+  const grandStr = String(grandTotal);
+  const grandX = pageW - marginX - 12 - grandStr.length * 10;
+  cmds.push('BT /F2 16 Tf ' + grandX.toFixed(2) + ' ' + (boxY + 9).toFixed(2) + ' Td (' + pdfEscapeText(grandStr) + ') Tj ET');
+
+  const streamContent = cmds.join('\n');
+  const objects = [
+    '1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n',
+    '2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n',
+    '3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 ' + pageW.toFixed(2) + ' ' + pageH.toFixed(2) + '] /Resources << /Font << /F1 4 0 R /F2 5 0 R >> >> /Contents 6 0 R >>\nendobj\n',
+    '4 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica /Encoding /WinAnsiEncoding >>\nendobj\n',
+    '5 0 obj\n<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold /Encoding /WinAnsiEncoding >>\nendobj\n',
+    '6 0 obj\n<< /Length ' + streamContent.length + ' >>\nstream\n' + streamContent + '\nendstream\nendobj\n'
+  ];
+
+  let pdf = '%PDF-1.4\n';
+  const offsets = [0];
+  objects.forEach(function (obj) {
+    offsets.push(pdf.length);
+    pdf += obj;
+  });
+
+  const xrefPos = pdf.length;
+  pdf += 'xref\n0 ' + (objects.length + 1) + '\n';
+  pdf += '0000000000 65535 f \n';
+  for (let i = 1; i <= objects.length; i++) {
+    pdf += String(offsets[i]).padStart(10, '0') + ' 00000 n \n';
+  }
+  pdf += 'trailer\n<< /Size ' + (objects.length + 1) + ' /Root 1 0 R >>\n';
+  pdf += 'startxref\n' + xrefPos + '\n%%EOF\n';
+
+  return new Blob([pdf], { type: 'application/pdf' });
+}
+
+function doDownloadPdf() {
+  hideToast();
+  const blob = buildTotalsPdfBlob(cachedOrders);
+  if (!blob) {
+    toast('Nessun ordine da esportare in PDF', true);
+    return;
+  }
+
+  const now = new Date();
+  const stamp = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0') + '-' + String(now.getDate()).padStart(2, '0');
+  const filename = 'ryugin-ordini-' + stamp + '.pdf';
+
+  /* Su smartphone con Web Share File API, apri il menu nativo (Stampa / Salva / Condividi) */
+  try {
+    const file = new File([blob], filename, { type: 'application/pdf' });
+    if (navigator.canShare && navigator.canShare({ files: [file] })) {
+      navigator.share({
+        title: 'Ryu Gin — Riepilogo Ordinazioni',
+        files: [file]
+      }).catch(function () {
+        /* Utente ha annullato la condivisione */
+      });
+      return;
+    }
+  } catch (_) {
+    /* Fallback al download diretto */
+  }
+
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  document.body.removeChild(a);
+  setTimeout(function () {
+    URL.revokeObjectURL(url);
+  }, 5000);
+  toast('PDF scaricato: ' + filename);
+}
+
 function doPrint() {
   hideToast();
   renderSummary(cachedOrders);
@@ -1032,8 +1227,17 @@ function showTab(tabName) {
 /* --- Registrazione Service Worker & Installazione PWA --- */
 function registerServiceWorker() {
   if ('serviceWorker' in navigator) {
+    let reloaded = false;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (reloaded) return;
+      reloaded = true;
+      window.location.reload();
+    });
+
     window.addEventListener('load', function () {
-      navigator.serviceWorker.register('./sw.js').catch(function () {
+      navigator.serviceWorker.register('./sw.js').then(function (reg) {
+        if (reg && reg.update) reg.update();
+      }).catch(function () {
         /* Ignora silenziosamente se non supportato o bloccato */
       });
     });
@@ -1126,6 +1330,7 @@ function init() {
     loadData(renderSummary);
   });
   document.getElementById('resetBtn').addEventListener('click', doReset);
+  document.getElementById('pdfBtn').addEventListener('click', doDownloadPdf);
   document.getElementById('printBtn').addEventListener('click', doPrint);
 
   /* Modale foto */
