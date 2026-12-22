@@ -14,7 +14,7 @@
   <link rel="icon" type="image/svg+xml" href="./icons/favicon.svg">
   <link rel="icon" type="image/png" sizes="192x192" href="./icons/icon-192.png">
   <link rel="apple-touch-icon" sizes="180x180" href="./icons/apple-touch-icon.png">
-  <link rel="stylesheet" href="./style.css?v=8">
+  <link rel="stylesheet" href="./style.css?v=9">
 </head>
 <body>
   <header class="app-header">
@@ -28,6 +28,7 @@
       </div>
       <div class="header-right">
         <button type="button" id="installBtn" class="install-btn" hidden>Installa</button>
+        <button type="button" id="adminBtn" class="admin-btn" title="Modalità Organizzatore (sblocca tutti gli ordini)" aria-label="Modalità Organizzatore">🔒</button>
         <div class="status-pill" role="status" aria-live="polite">
           <span class="sdot" id="sdot" aria-hidden="true"></span>
           <span id="stxt">Connessione...</span>
@@ -83,7 +84,7 @@
           <!-- Catalogo con anteprima fotografica -->
           <div class="card catalog-card" id="catalogCard">
             <div class="catalog-top">
-              <h2 class="section-label">Scegli i piatti <span class="catalog-tip">(tocco = aggiungi)</span></h2>
+              <h2 class="section-label">Scegli i piatti <span class="catalog-tip">(tocca = dettagli · + aggiunge)</span></h2>
               <div class="view-toggle" role="group" aria-label="Modalità di visualizzazione">
                 <button type="button" class="view-btn active" id="viewGridBtn" data-view="grid" aria-pressed="true" title="Vista griglia">Griglia</button>
                 <button type="button" class="view-btn" id="viewListBtn" data-view="list" aria-pressed="false" title="Vista lista">Lista</button>
@@ -139,16 +140,31 @@
     </section>
   </main>
 
-  <!-- Modale anteprima foto ingrandita -->
+  <!-- Modale dettaglio piatto con foto, ingredienti e + / - -->
   <div class="modal-backdrop" id="photoModal" hidden role="dialog" aria-modal="true" aria-labelledby="modalTitle">
     <div class="modal-box">
       <div class="modal-head">
-        <h3 id="modalTitle" class="modal-title"></h3>
+        <div class="modal-head-info">
+          <h3 id="modalTitle" class="modal-title"></h3>
+          <span id="modalPortion" class="modal-portion" hidden></span>
+        </div>
         <button type="button" id="modalCloseBtn" class="modal-close" aria-label="Chiudi">×</button>
       </div>
-      <div class="modal-body" id="modalBody"></div>
+      <div class="modal-media-wrap">
+        <div class="modal-body" id="modalBody"></div>
+        <span id="modalLimitBadge" class="modal-limit-badge" hidden>Max 1 a persona</span>
+      </div>
+      <div class="modal-details">
+        <div class="modal-tags" id="modalTags"></div>
+        <p id="modalDesc" class="modal-desc"></p>
+      </div>
       <div class="modal-foot">
-        <button type="button" id="modalAddBtn" class="btn-primary modal-add-btn">+ Aggiungi all'ordine</button>
+        <div class="modal-qty-ctrl" id="modalQtyCtrl">
+          <button type="button" id="modalMinusBtn" class="qbtn" aria-label="Diminuisci quantità">−</button>
+          <span id="modalQtyVal" class="qval">0</span>
+          <button type="button" id="modalPlusBtn" class="qbtn" aria-label="Aumenta quantità">+</button>
+        </div>
+        <button type="button" id="modalDoneBtn" class="btn-primary modal-done-btn">Chiudi</button>
       </div>
     </div>
   </div>
@@ -156,7 +172,7 @@
   <!-- Toast notifiche -->
   <div class="toast" id="toast" role="status" aria-live="polite"></div>
 
-  <script src="./menu.js?v=4"></script>
-  <script src="./app.js?v=8"></script>
+  <script src="./menu.js?v=9"></script>
+  <script src="./app.js?v=9"></script>
 </body>
 </html>

@@ -5,9 +5,14 @@ const SCRIPT_URL = 'https://script.google.com/macros/s/AKfycbxIwmYoXGMDMsByHfID7
 const STORAGE_PERSONS = 'ryugin_p';
 const STORAGE_ORDERS = 'ryugin_orders_cache';
 const STORAGE_VIEW = 'ryugin_view';
+const STORAGE_OWNER = 'ryugin_owner';
+const STORAGE_ADMIN = 'ryugin_admin_session';
+const ADMIN_PIN = '1234';
 
 let persons = safeJsonParse(localStorage.getItem(STORAGE_PERSONS), []);
 let cachedOrders = safeJsonParse(localStorage.getItem(STORAGE_ORDERS), {});
+let myPersonName = localStorage.getItem(STORAGE_OWNER) || '';
+let isAdminMode = sessionStorage.getItem(STORAGE_ADMIN) === '1';
 let currentPerson = null;
 let currentRows = [];
 let rid = 0;
@@ -133,9 +138,31 @@ function loadData(cb) {
     cachedOrders = data.orders || {};
     localStorage.setItem(STORAGE_ORDERS, JSON.stringify(cachedOrders));
 
-    Object.keys(cachedOrders).forEach(function (name) {
-      if (!persons.includes(name)) persons.push(name);
+    /* Sincronizza la lista nomi col Foglio Google: rimuove nomi cancellati (es. Roberto) */
+    const remoteNames = Object.keys(cachedOrders).filter(function (n) {
+      return cachedOrders[n] && cachedOrders[n].length > 0;
     });
+    const nextPersons = remoteNames.slice();
+
+    /* Mantieni eventuale nome appena creato in locale e non ancora salvato */
+    if (currentPerson && !nextPersons.includes(currentPerson)) {
+      if (currentRows.length > 0 || (myPersonName && myPersonName === currentPerson)) {
+        nextPersons.push(currentPerson);
+      } else {
+        currentPerson = null;
+        document.getElementById('oArea').hidden = true;
+        document.getElementById('bottomBar').hidden = true;
+        document.getElementById('nomsg').hidden = false;
+      }
+    }
+
+    /* Se il proprio nome è stato cancellato dal foglio e non è in modifica attiva, libera il dispositivo */
+    if (myPersonName && !nextPersons.includes(myPersonName) && currentPerson !== myPersonName) {
+      myPersonName = '';
+      localStorage.removeItem(STORAGE_OWNER);
+    }
+
+    persons = nextPersons;
     localStorage.setItem(STORAGE_PERSONS, JSON.stringify(persons));
 
     renderTags();
@@ -154,6 +181,49 @@ function updateSummaryBadge() {
   badge.hidden = count === 0;
 }
 
+/* --- Modalità Organizzatore & Blocco ordini per dispositivo --- */
+function canEditPerson(name) {
+  if (isAdminMode) return true;
+  if (!myPersonName) return true;
+  return myPersonName.toLowerCase() === String(name || '').toLowerCase();
+}
+
+function updateAdminButton() {
+  const btn = document.getElementById('adminBtn');
+  if (!btn) return;
+  btn.textContent = isAdminMode ? '🔓' : '🔒';
+  btn.classList.toggle('unlocked', isAdminMode);
+  btn.title = isAdminMode
+    ? 'Modalità Organizzatore attiva (tocca per bloccare)'
+    : 'Modalità Organizzatore (PIN per sbloccare tutti gli ordini)';
+  btn.setAttribute('aria-pressed', isAdminMode ? 'true' : 'false');
+}
+
+function toggleAdminMode() {
+  if (isAdminMode) {
+    isAdminMode = false;
+    sessionStorage.removeItem(STORAGE_ADMIN);
+    updateAdminButton();
+    renderTags();
+    renderSummary(cachedOrders);
+    toast('Modalità Organizzatore disattivata');
+    return;
+  }
+
+  const entered = prompt('Inserisci il PIN Organizzatore (4 cifre):');
+  if (entered === null) return;
+  if (entered.trim() === ADMIN_PIN) {
+    isAdminMode = true;
+    sessionStorage.setItem(STORAGE_ADMIN, '1');
+    updateAdminButton();
+    renderTags();
+    renderSummary(cachedOrders);
+    toast('Modalità Organizzatore attiva');
+  } else {
+    toast('PIN non valido', true);
+  }
+}
+
 /* --- Gestione persone --- */
 function renderTags() {
   const container = document.getElementById('ptags');
@@ -164,32 +234,52 @@ function renderTags() {
   persons.forEach(function (name) {
     const done = cachedOrders[name] && cachedOrders[name].length > 0;
     const isSel = name === currentPerson;
+    const editable = canEditPerson(name);
+    const locked = !editable;
 
     const wrap = document.createElement('div');
-    wrap.className = 'ptag-wrap' + (isSel ? ' sel' : '') + (done ? ' done' : '');
+    wrap.className = 'ptag-wrap' + (isSel ? ' sel' : '') + (done ? ' done' : '') + (locked ? ' locked' : '');
 
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.className = 'ptag';
-    btn.textContent = name;
+    if (locked) {
+      btn.innerHTML = '<span class="ptag-lock" aria-hidden="true">🔒</span> ' + escapeHtml(name);
+    } else {
+      btn.textContent = name;
+    }
     btn.setAttribute('aria-pressed', isSel ? 'true' : 'false');
     btn.addEventListener('click', function () {
+      if (locked) {
+        toast('Ordine protetto: solo ' + name + ' o Organizzatore (🔒)', true);
+        return;
+      }
+      if (!isAdminMode && !myPersonName && done) {
+        if (!confirm('Sei tu "' + name + '"?\nUna volta scelto, questo telefono potrà modificare solo l\'ordine di ' + name + '.')) {
+          return;
+        }
+        myPersonName = name;
+        localStorage.setItem(STORAGE_OWNER, myPersonName);
+      }
       selectPerson(name);
     });
 
-    const del = document.createElement('button');
-    del.type = 'button';
-    del.className = 'ptag-del';
-    del.textContent = '×';
-    del.setAttribute('aria-label', 'Elimina ' + name);
-    del.title = 'Elimina ' + name;
-    del.addEventListener('click', function (e) {
-      e.stopPropagation();
-      deletePerson(name);
-    });
-
     wrap.appendChild(btn);
-    wrap.appendChild(del);
+
+    if (editable) {
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'ptag-del';
+      del.textContent = '×';
+      del.setAttribute('aria-label', 'Elimina ' + name);
+      del.title = 'Elimina ' + name;
+      del.addEventListener('click', function (e) {
+        e.stopPropagation();
+        deletePerson(name);
+      });
+      wrap.appendChild(del);
+    }
+
     container.appendChild(wrap);
   });
 
@@ -206,10 +296,19 @@ function addPerson() {
   const name = inp.value.trim();
   if (!name) return;
 
+  if (!isAdminMode && myPersonName && myPersonName.toLowerCase() !== name.toLowerCase()) {
+    toast('Su questo telefono stai già ordinando come ' + myPersonName, true);
+    return;
+  }
+
   const existing = persons.find(function (p) {
     return p.toLowerCase() === name.toLowerCase();
   });
   if (existing) {
+    if (!canEditPerson(existing)) {
+      toast('Ordine di ' + existing + ' protetto (🔒)', true);
+      return;
+    }
     toast('Nome già presente', true);
     selectPerson(existing);
     inp.value = '';
@@ -218,6 +317,10 @@ function addPerson() {
 
   persons.push(name);
   localStorage.setItem(STORAGE_PERSONS, JSON.stringify(persons));
+  if (!isAdminMode && !myPersonName) {
+    myPersonName = name;
+    localStorage.setItem(STORAGE_OWNER, myPersonName);
+  }
   inp.value = '';
   renderTags();
   selectPerson(name);
@@ -487,9 +590,27 @@ function removeOrderRow(rowId) {
   syncCatalogBadges();
 }
 
-function addDishToOrder(rawNum) {
+function removeDishOne(rawNum) {
   const k = normalizeDishNum(rawNum);
   if (!k) return;
+
+  for (let i = currentRows.length - 1; i >= 0; i--) {
+    if (normalizeDishNum(currentRows[i].num) === k) {
+      if (currentRows[i].qty > 1) {
+        currentRows[i].qty--;
+      } else {
+        currentRows.splice(i, 1);
+      }
+      renderOrderRows();
+      syncCatalogBadges();
+      return;
+    }
+  }
+}
+
+function addDishToOrder(rawNum, silent) {
+  const k = normalizeDishNum(rawNum);
+  if (!k) return false;
 
   const maxQty = getDishMaxQty(k);
   const qtyMap = getOrderQtyMap();
@@ -497,7 +618,7 @@ function addDishToOrder(rawNum) {
 
   if (currentQty >= maxQty) {
     toast('#' + k + ' — massimo ' + maxQty + ' a persona', true);
-    return;
+    return false;
   }
 
   const existing = currentRows.find(function (r) {
@@ -521,8 +642,11 @@ function addDishToOrder(rawNum) {
   renderOrderRows();
   syncCatalogBadges();
 
-  const name = getDishName(k);
-  toast('+1 #' + k + (name ? ' ' + name : ''));
+  if (!silent) {
+    const name = getDishName(k);
+    toast('+1 #' + k + (name ? ' ' + name : ''));
+  }
+  return true;
 }
 
 /* --- Catalogo sfogliabile e ricerca --- */
@@ -622,11 +746,12 @@ function renderCatalog() {
 
   filtered.forEach(function (dish) {
     const qty = qtyMap[dish.num] || 0;
-    const card = document.createElement('button');
-    card.type = 'button';
+    const card = document.createElement('div');
     card.className = 'dish-card' + (qty > 0 ? ' in-order' : '');
     card.dataset.num = dish.num;
-    card.setAttribute('aria-label', 'Aggiungi piatto ' + dish.num + ' ' + dish.name);
+    card.setAttribute('role', 'button');
+    card.setAttribute('tabindex', '0');
+    card.setAttribute('aria-label', 'Dettagli piatto ' + dish.num + ' ' + dish.name);
 
     const media = document.createElement('div');
     media.className = 'dish-media';
@@ -656,12 +781,30 @@ function renderCatalog() {
       body.appendChild(limitTag);
     }
 
+    const quickAdd = document.createElement('button');
+    quickAdd.type = 'button';
+    quickAdd.className = 'dish-quick-add';
+    quickAdd.textContent = '+';
+    quickAdd.disabled = qty >= dish.maxQty;
+    quickAdd.setAttribute('aria-label', 'Aggiungi subito piatto ' + dish.num + ' ' + dish.name);
+    quickAdd.addEventListener('click', function (e) {
+      e.stopPropagation();
+      addDishToOrder(dish.num);
+    });
+
     card.appendChild(media);
     card.appendChild(body);
     card.appendChild(qtyBadge);
+    card.appendChild(quickAdd);
 
     card.addEventListener('click', function () {
-      addDishToOrder(dish.num);
+      openPhotoModal(dish.num);
+    });
+    card.addEventListener('keydown', function (e) {
+      if (e.key === 'Enter' || e.key === ' ') {
+        e.preventDefault();
+        openPhotoModal(dish.num);
+      }
     });
 
     frag.appendChild(card);
@@ -676,16 +819,40 @@ function syncCatalogBadges() {
   cards.forEach(function (card) {
     const num = card.dataset.num;
     const qty = qtyMap[num] || 0;
+    const maxQty = getDishMaxQty(num);
     card.classList.toggle('in-order', qty > 0);
     const badge = card.querySelector('.dish-badge-qty');
     if (badge) {
       badge.textContent = '×' + qty;
       badge.hidden = qty === 0;
     }
+    const quickAdd = card.querySelector('.dish-quick-add');
+    if (quickAdd) {
+      quickAdd.disabled = qty >= maxQty;
+    }
   });
 }
 
-/* --- Modale foto ingrandita --- */
+/* --- Modale dettaglio piatto con ingredienti e + / - --- */
+function syncModalQty() {
+  if (!modalDishNum) return;
+  const maxQty = getDishMaxQty(modalDishNum);
+  const curQty = getOrderQtyMap()[modalDishNum] || 0;
+  const qtyVal = document.getElementById('modalQtyVal');
+  const minusBtn = document.getElementById('modalMinusBtn');
+  const plusBtn = document.getElementById('modalPlusBtn');
+  const doneBtn = document.getElementById('modalDoneBtn');
+
+  if (qtyVal) qtyVal.textContent = String(curQty);
+  if (minusBtn) minusBtn.disabled = curQty <= 0;
+  if (plusBtn) plusBtn.disabled = curQty >= maxQty;
+  if (doneBtn) {
+    doneBtn.textContent = curQty > 0
+      ? 'Fatto (' + curQty + ' nell\'ordine)'
+      : 'Chiudi';
+  }
+}
+
 function openPhotoModal(num) {
   const k = normalizeDishNum(num);
   if (!k) return;
@@ -693,21 +860,52 @@ function openPhotoModal(num) {
 
   const modal = document.getElementById('photoModal');
   const title = document.getElementById('modalTitle');
+  const portionEl = document.getElementById('modalPortion');
   const body = document.getElementById('modalBody');
-  const addBtn = document.getElementById('modalAddBtn');
+  const limitBadge = document.getElementById('modalLimitBadge');
+  const tagsEl = document.getElementById('modalTags');
+  const descEl = document.getElementById('modalDesc');
+
   const name = getDishName(k);
+  const info = getDishInfo(k);
   const maxQty = getDishMaxQty(k);
-  const curQty = getOrderQtyMap()[k] || 0;
 
   title.textContent = '#' + k + (name ? ' — ' + name : '');
-  populateDishMedia(body, k, name);
-  if (addBtn) {
-    const atLimit = curQty >= maxQty;
-    addBtn.disabled = atLimit;
-    addBtn.textContent = atLimit
-      ? 'Limite raggiunto (max ' + maxQty + ' a persona)'
-      : '+ Aggiungi all\'ordine';
+
+  if (portionEl) {
+    portionEl.textContent = info.p || '';
+    portionEl.hidden = !info.p;
   }
+
+  populateDishMedia(body, k, name);
+
+  if (limitBadge) {
+    limitBadge.textContent = 'Max ' + maxQty + ' a persona';
+    limitBadge.hidden = maxQty >= 99;
+  }
+
+  if (tagsEl) {
+    tagsEl.innerHTML = '';
+    if (info.spicy) {
+      const sp = document.createElement('span');
+      sp.className = 'modal-tag spicy';
+      sp.textContent = 'Piccante';
+      tagsEl.appendChild(sp);
+    }
+    if (info.veg) {
+      const vg = document.createElement('span');
+      vg.className = 'modal-tag veg';
+      vg.textContent = 'Vegetariano';
+      tagsEl.appendChild(vg);
+    }
+    tagsEl.hidden = tagsEl.children.length === 0;
+  }
+
+  if (descEl) {
+    descEl.textContent = info.d || 'Nessuna descrizione aggiuntiva sul menu.';
+  }
+
+  syncModalQty();
   modal.hidden = false;
 }
 
@@ -840,7 +1038,9 @@ function renderSummary(orders) {
     html += '<span class="pcn">' + escapeHtml(person) + '</span>';
     html += '<span class="pch-right">';
     html += '<span class="pcc">' + tot + (tot === 1 ? ' portata' : ' portate') + '</span>';
-    html += '<button type="button" class="delperson" data-idx="' + idx + '" aria-label="Elimina ordine di ' + escapeHtml(person) + '">×</button>';
+    if (canEditPerson(person)) {
+      html += '<button type="button" class="delperson" data-idx="' + idx + '" aria-label="Elimina ordine di ' + escapeHtml(person) + '">×</button>';
+    }
     html += '</span></div>';
     html += '<div class="pcb">';
     items.forEach(function (item) {
@@ -913,6 +1113,11 @@ function renderSummary(orders) {
 }
 
 function deletePerson(name) {
+  if (!canEditPerson(name)) {
+    toast('Solo ' + name + ' o Organizzatore (🔒) può eliminare questo ordine', true);
+    return;
+  }
+
   const hasOrder = cachedOrders[name] && cachedOrders[name].length > 0;
   const msg = hasOrder
     ? 'Eliminare ' + name + ' e il suo ordine salvato?'
@@ -926,6 +1131,11 @@ function deletePerson(name) {
     });
     localStorage.setItem(STORAGE_PERSONS, JSON.stringify(persons));
     localStorage.setItem(STORAGE_ORDERS, JSON.stringify(cachedOrders));
+
+    if (myPersonName && myPersonName.toLowerCase() === name.toLowerCase()) {
+      myPersonName = '';
+      localStorage.removeItem(STORAGE_OWNER);
+    }
 
     if (currentPerson === name) {
       currentPerson = null;
@@ -966,6 +1176,18 @@ function deletePerson(name) {
 }
 
 function doReset() {
+  if (!isAdminMode) {
+    const entered = prompt('Solo l\'Organizzatore può azzerare tutti gli ordini.\nInserisci il PIN Organizzatore:');
+    if (entered === null) return;
+    if (entered.trim() !== ADMIN_PIN) {
+      toast('PIN non valido', true);
+      return;
+    }
+    isAdminMode = true;
+    sessionStorage.setItem(STORAGE_ADMIN, '1');
+    updateAdminButton();
+  }
+
   if (!confirm('Cancellare TUTTI gli ordini?')) return;
   if (!navigator.onLine) {
     toast('Sei offline: impossibile azzerare ora', true);
@@ -984,8 +1206,10 @@ function doReset() {
     persons = [];
     currentPerson = null;
     currentRows = [];
+    myPersonName = '';
     localStorage.removeItem(STORAGE_PERSONS);
     localStorage.removeItem(STORAGE_ORDERS);
+    localStorage.removeItem(STORAGE_OWNER);
 
     renderTags();
     updateSummaryBadge();
@@ -1333,16 +1557,25 @@ function init() {
   document.getElementById('pdfBtn').addEventListener('click', doDownloadPdf);
   document.getElementById('printBtn').addEventListener('click', doPrint);
 
-  /* Modale foto */
+  /* Organizzatore */
+  document.getElementById('adminBtn').addEventListener('click', toggleAdminMode);
+  updateAdminButton();
+
+  /* Modale dettaglio piatto */
   document.getElementById('modalCloseBtn').addEventListener('click', closePhotoModal);
+  document.getElementById('modalDoneBtn').addEventListener('click', closePhotoModal);
   document.getElementById('photoModal').addEventListener('click', function (e) {
     if (e.target.id === 'photoModal') closePhotoModal();
   });
-  document.getElementById('modalAddBtn').addEventListener('click', function () {
-    if (modalDishNum) {
-      addDishToOrder(modalDishNum);
-      closePhotoModal();
-    }
+  document.getElementById('modalMinusBtn').addEventListener('click', function () {
+    if (!modalDishNum) return;
+    removeDishOne(modalDishNum);
+    syncModalQty();
+  });
+  document.getElementById('modalPlusBtn').addEventListener('click', function () {
+    if (!modalDishNum) return;
+    addDishToOrder(modalDishNum, true);
+    syncModalQty();
   });
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape') closePhotoModal();
